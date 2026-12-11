@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import pandas as pd
 import streamlit as st
 from openai import OpenAI
@@ -9,7 +10,7 @@ from pptx import Presentation
 MODEL_NAME = "openai/gpt-oss-20b"
 
 st.set_page_config(
-    page_title="Dhofar University Assessment Generator",
+    page_title="Assessment Generator",
     page_icon="🎓",
     layout="wide",
 )
@@ -33,16 +34,31 @@ def get_groq_api_key() -> str:
     ).strip()
 
 
+def parse_json_response(raw_text: str) -> dict:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if match:
+            return json.loads(match.group(0))
+        raise
+
+
 # --- Header ---
 st.title("🎓 Dhofar University Assessment Generator")
 st.caption(
-    f"Automated Exam Paper, CLO Mapping & Rubric Builder from Lecture PPTs • Powered by Groq (`{MODEL_NAME}`)"
+    f"Automated Exam Paper, CLO Mapping & Rubric Builder from Lecture PPTs • Model: `{MODEL_NAME}` via Groq"
 )
 
 # --- Sidebar: Configuration & Course Metadata ---
 with st.sidebar:
     st.header("⚙️ Configuration")
     api_key = get_groq_api_key()
+    st.text_input("Groq Model", value=MODEL_NAME, disabled=True)
 
     st.divider()
     st.header("🏫 Course Details")
@@ -102,7 +118,7 @@ def extract_pptx_text(uploaded_files) -> str:
     return combined[:28000]
 
 
-# --- Helper: Generate Assessment via Groq ---
+# --- Helper: Generate Assessment via Groq (openai/gpt-oss-20b) ---
 def generate_du_assessment(
     key: str,
     slide_content: str,
@@ -111,7 +127,7 @@ def generate_du_assessment(
 ) -> dict:
     client = OpenAI(
         api_key=key,
-        base_url="https://api.groq.com/openai/v1",
+        base_url="[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)",
     )
 
     system_prompt = (
@@ -210,12 +226,12 @@ Create a complete **{meta['exam_type']}** for Dhofar University based ONLY on th
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": user_prompt},
         ],
     )
 
     content = response.choices[0].message.content or "{}"
-    return json.loads(content)
+    return parse_json_response(content)
 
 
 # --- Format Exportable Markdown Document ---
@@ -240,22 +256,31 @@ def build_markdown_export(data: dict, meta: dict, clos_text: str) -> str:
 
     lines.extend(["", "---", f"## Part A: Multiple Choice Questions ({meta['num_mcq'] * meta['marks_mcq']:g} Marks)"])
     for q in data.get("part_a_mcqs", []):
-        lines.append(f"**Q{q.get('q_no')}.** {q.get('question')} *[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Mark(s)]*")
+        lines.append(
+            f"**Q{q.get('q_no')}.** {q.get('question')} "
+            f"*[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Mark(s)]*"
+        )
         for opt in q.get("options", []):
             lines.append(f"- {opt}")
         lines.append("")
 
-    lines.extend(["---", f"## Part B: Short Answer Questions ({meta['num_short'] * meta['marks_short']:g} Marks)"])
+    lines.extend(["", "---", f"## Part B: Short Answer Questions ({meta['num_short'] * meta['marks_short']:g} Marks)"])
     for q in data.get("part_b_short", []):
-        lines.append(f"**Q{q.get('q_no')}.** {q.get('question')} *[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Marks]*")
+        lines.append(
+            f"**Q{q.get('q_no')}.** {q.get('question')} "
+            f"*[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Marks]*"
+        )
         lines.append("")
 
-    lines.extend(["---", f"## Part C: Long / Analytical Questions ({meta['num_long'] * meta['marks_long']:g} Marks)"])
+    lines.extend(["", "---", f"## Part C: Long / Analytical Questions ({meta['num_long'] * meta['marks_long']:g} Marks)"])
     for q in data.get("part_c_long", []):
-        lines.append(f"**Q{q.get('q_no')}.** {q.get('question')} *[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Marks]*")
+        lines.append(
+            f"**Q{q.get('q_no')}.** {q.get('question')} "
+            f"*[{q.get('clo')} | {q.get('bloom_level')} | {q.get('marks')} Marks]*"
+        )
         lines.append("")
 
-    lines.extend(["---", "## Answer Key & Model Solutions", "### Part A Key"])
+    lines.extend(["", "---", "## Answer Key & Model Solutions", "### Part A Key"])
     for q in data.get("part_a_mcqs", []):
         lines.append(f"- **Q{q.get('q_no')}:** {q.get('correct_answer')} ({q.get('clo')})")
 
@@ -342,7 +367,7 @@ if generate_btn:
                     "marks_long": marks_long,
                     "total_marks": total_marks,
                 }
-                with st.spinner("Generating DU exam paper, CLO mapping, and grading rubric..."):
+                with st.spinner(f"Generating DU exam paper with `{MODEL_NAME}`..."):
                     result = generate_du_assessment(api_key.strip(), slides_text, clos_input.strip(), meta)
                     st.session_state["du_assessment"] = result
                     st.session_state["du_meta"] = meta
