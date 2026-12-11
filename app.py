@@ -3,11 +3,8 @@ import json
 import os
 import pandas as pd
 import streamlit as st
-from dotenv import load_dotenv
 from openai import OpenAI
 from pptx import Presentation
-
-load_dotenv()
 
 MODEL_NAME = "openai/gpt-oss-20b"
 
@@ -16,6 +13,25 @@ st.set_page_config(
     page_icon="🎓",
     layout="wide",
 )
+
+
+def get_groq_api_key() -> str:
+    env_key = os.getenv("GROQ_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        secret_key = str(st.secrets.get("GROQ_API_KEY", "")).strip()
+        if secret_key:
+            return secret_key
+    except Exception:
+        pass
+    return st.sidebar.text_input(
+        "Groq API Key",
+        type="password",
+        placeholder="gsk_...",
+        help="Get a free API key at console.groq.com or add GROQ_API_KEY in Streamlit Secrets",
+    ).strip()
+
 
 # --- Header ---
 st.title("🎓 Dhofar University Assessment Generator")
@@ -26,12 +42,7 @@ st.caption(
 # --- Sidebar: Configuration & Course Metadata ---
 with st.sidebar:
     st.header("⚙️ Configuration")
-    api_key = os.getenv("GROQ_API_KEY") or st.text_input(
-        "Groq API Key",
-        type="password",
-        placeholder="gsk_...",
-        help="Get a free API key at console.groq.com",
-    )
+    api_key = get_groq_api_key()
 
     st.divider()
     st.header("🏫 Course Details")
@@ -88,7 +99,6 @@ def extract_pptx_text(uploaded_files) -> str:
         extracted_chunks.append("\n\n".join(file_text))
 
     combined = "\n\n".join(extracted_chunks)
-    # Keep within safe context bounds for free-tier token limits
     return combined[:28000]
 
 
@@ -200,7 +210,7 @@ Create a complete **{meta['exam_type']}** for Dhofar University based ONLY on th
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
+            {"role": "user", "content": prompt},
         ],
     )
 
@@ -266,7 +276,7 @@ def build_markdown_export(data: dict, meta: dict, clos_text: str) -> str:
         lines.append(f"- **Unsatisfactory:** {r.get('unsatisfactory')}")
         lines.append("")
 
-    lines.extend(["---", "## CLO Assessment & Mapping Summary"])
+    lines.extend(["", "---", "## CLO Assessment & Mapping Summary"])
     for c in data.get("clo_assessment", []):
         lines.append(
             f"- **{c.get('clo_id')}** ({c.get('allocated_marks')} Marks / {c.get('percentage_of_exam')}%): "
@@ -303,7 +313,7 @@ generate_btn = st.button("🚀 Generate Exam Paper, Rubric & CLO Assessment", ty
 
 if generate_btn:
     if not api_key:
-        st.error("Please enter your GROQ_API_KEY in the sidebar or `.env` file.")
+        st.error("Please enter your GROQ_API_KEY in the sidebar or Streamlit Secrets.")
     elif not uploaded_ppts:
         st.warning("Please upload at least one PowerPoint (`.pptx`) file.")
     elif not clos_input.strip():
@@ -348,7 +358,6 @@ if "du_assessment" in st.session_state:
 
     st.divider()
 
-    # Export Buttons
     md_export = build_markdown_export(data, meta, clos_saved)
     json_export = json.dumps(data, indent=2)
 
@@ -379,7 +388,6 @@ if "du_assessment" in st.session_state:
         ]
     )
 
-    # Tab 1: Student Question Paper
     with tab_paper:
         st.markdown(f"### DHOFAR UNIVERSITY — {meta['college'].upper()}")
         st.markdown(f"**{meta['department']}** | **{meta['course_code']}** | **{meta['semester']}**")
@@ -419,7 +427,6 @@ if "du_assessment" in st.session_state:
             )
             st.write("")
 
-    # Tab 2: Answer Key
     with tab_key:
         st.subheader("Part A — MCQ Answer Key")
         mcq_rows = [
@@ -445,7 +452,6 @@ if "du_assessment" in st.session_state:
             with st.expander(f"Q{q.get('q_no')} ({q.get('clo')} • {q.get('marks')} Marks)", expanded=True):
                 st.write(q.get("model_answer"))
 
-    # Tab 3: Scoring Rubric
     with tab_rubric:
         st.subheader("Analytic Scoring Rubric")
         rubric_items = data.get("scoring_rubric", [])
@@ -462,7 +468,6 @@ if "du_assessment" in st.session_state:
             )
             st.table(rubric_df)
 
-    # Tab 4: CLO Assessment & Mapping
     with tab_clo:
         st.subheader("Course Learning Outcomes (CLO) Assessment Matrix")
         clo_items = data.get("clo_assessment", [])
